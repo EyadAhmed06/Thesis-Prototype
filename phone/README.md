@@ -19,3 +19,13 @@ What is measured: tokens per second for reading the prompt (pp1000) and writing 
 cores, and the peak memory of each model. Time per decision = 1000 / read speed + 60 / write speed. Decision quality is not
 re-measured on the phone, because the phone runs the same 4-bit model; only speed and memory differ.
 Caveat to state in the thesis: the phone uses Qwen's own Q4_K_M files, the laptop uses Ollama's Q4_K_M builds of the same models.
+
+## Real test situations on the phone (phone_run.sh), added 2026-11-20
+Runs the same program as the laptop (pilot/run_pilot_v2.py) on the 40 pilot situations, role R2, template wording,
+with the same Ollama Q4_K_M models: 120 real answers, graded later by the same referee and compared answer by answer with
+the laptop's thread-test answers. Gives measured seconds per real decision, memory, and whether the phone's answers match.
+Needs the newest code on GitHub (the script stops if the copy there still has the old prompt).
+Start in Termux:  curl -sL https://raw.githubusercontent.com/EyadAhmed06/Thesis-Prototype/main/phone/phone_run.sh | bash
+If a rented session is too short for all three models, run one model per session, e.g. `... | bash -s qwen2.5:0.5b`.
+Files are lost when a rented session ends: screenshot the lines the script prints at the end (one line per answer).
+Time on a phone is unknown until measured; expect several hours for all three models. Status: written, NOT yet run.

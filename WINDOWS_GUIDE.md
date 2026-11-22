@@ -43,7 +43,7 @@ At the end, open `C:\thesis\outputs\report.html` (double-click it). To look thro
 
 ## Pilot first, then everything
 
-`evbench_config.json` says `"models_on": "pilot"`, which runs the 40 pilot situations: 960 answers on the full laptop, plus 240 more with the in-car profile (4 CPU threads).
+`evbench_config.json` says `"models_on": "pilot"`, which runs the 40 pilot situations: 960 answers on the full laptop (3 models, 4 roles, 2 wordings), 480 more with only 1, 2, 4 and 8 processor threads (role R2, template wording), and 960 with the RQ3 adaptations (step-by-step rules and retrieved examples). That is 2,400 answers; the fine-tuned (LoRA) models are added once they are loaded into Ollama.
 After the pilot looks right, change it to `"models_on": "all"` and run `python evbench.py run` again; only the new answers are asked.
 
 ## The live demo (for showing the supervisors)

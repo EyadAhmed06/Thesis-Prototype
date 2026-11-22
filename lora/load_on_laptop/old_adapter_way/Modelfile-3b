@@ -1,0 +1,2 @@
+FROM qwen2.5:3b
+ADAPTER ./qwen2.5-3b-ev-lora.gguf

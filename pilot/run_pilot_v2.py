@@ -17,9 +17,10 @@ SYSTEM = ("You are the charging assistant in an electric car. Using only the fac
           "Then keep as many of the driver's requests as you can, in this order of importance: the arrival time first, "
           "then the charging budget, then any other wishes. Among the decisions that keep the most, choose the best one "
           "for the driver's goal (fastest or cheapest). If you cannot keep everything, say what you give up, using only the "
-          'words "arrival time", "budget" and "wishes". Answer with JSON only, exactly like '
-          '{"charge": true, "charger": "B", "target_percent": 45, "gives_up": []} or '
-          '{"charge": false, "charger": null, "target_percent": null, "gives_up": ["wishes"]}.')
+          'words "arrival time", "budget" and "wishes". Work out the numbers from the fact sheet for this trip. '
+          'Answer with JSON only, with these four fields: "charge" (true or false), "charger" (the letter of the charger, '
+          'or null if you do not charge), "target_percent" (a whole number, or null if you do not charge) and "gives_up" '
+          '(a list with none, some or all of "arrival time", "budget" and "wishes").')
 
 FORM_KNOWN = ('{"goal": "fastest" or "cheapest", "deadline": "HH:MM" or null, "budget": dollars or null, '
               '"max_wait_minutes": number or null, "avoid_network": network name or null, "min_arrival_percent": number or null, '
@@ -33,7 +34,7 @@ def system_r3(form):
 THREADS = None   # set by --threads: CPU threads Ollama may use (edge profile); None = Ollama's default (all cores)
 
 def ask(model, messages, url, ctx=None):
-    opts = {"temperature": 0, "seed": 0, "num_ctx": ctx or 4096, "num_predict": 160}
+    opts = {"temperature": 0, "seed": 0, "num_ctx": ctx or 4096, "num_predict": 256}   # longest pilot answer: 145 tokens; the limit only cuts answers, it never changes one that ends before it
     if THREADS: opts["num_thread"] = THREADS
     body = json.dumps({"model": model, "messages": messages, "stream": False, "format": "json", "options": opts}).encode()
     req = urllib.request.Request(url + '/api/chat', data=body, headers={'Content-Type': 'application/json'})
@@ -55,14 +56,28 @@ def speed(r):
                 read_tok_s=round(r['prompt_eval_count'] / ns('prompt_eval_duration'), 1) if r.get('prompt_eval_count') and r.get('prompt_eval_duration') else None,
                 write_tok_s=round(r['eval_count'] / ns('eval_duration'), 1) if r.get('eval_count') and r.get('eval_duration') else None)
 
-def parse(text):
+def charger_letter(L, facts=None):
+    """The model's charger -> a letter of the fact sheet. A bare letter ("B", "B.") is taken as it is. A charger name is
+    mapped to its letter only if it matches a name on the fact sheet exactly (ignoring case and the city); anything else
+    is kept as given, so it is graded as a charger that is not in the list (never as the letter it happens to start with)."""
+    s = str(L).strip()
+    if re.fullmatch(r'[A-Za-z]\.?', s): return s[0].upper()
+    if facts:
+        norm = lambda x: re.sub(r'\s+', ' ', x).strip().lower()
+        for letter, name in re.findall(r'^\s*([A-Z])\. ([^:\n]+):', facts, re.M):
+            if norm(s.split(':')[0]) in (norm(name), norm(re.sub(r'\s*\([^)]*\)$', '', name))): return letter
+    return s
+
+def parse(text, facts=None):
     try:
         d = json.loads(re.search(r'\{.*\}', text, re.S).group(0))
         if 'charge' not in d: raise ValueError('no charge field')   # an answer without a decision is not a decision
-        ch = bool(d.get('charge')); L = d.get('charger'); t = d.get('target_percent'); g = d.get('gives_up')
-        return dict(ok=True, charge=ch, charger=(str(L).strip().upper()[:1] if ch and L else None),
+        ch = d.get('charge'); ch = {'true': True, 'false': False}.get(ch.strip().lower()) if isinstance(ch, str) else ch
+        if not isinstance(ch, bool): raise ValueError('charge is not true or false')
+        L = d.get('charger'); t = d.get('target_percent'); g = d.get('gives_up')
+        return dict(ok=True, charge=ch, charger=(charger_letter(L, facts) if ch and L else None),
                     target=(float(t) / 100 if ch and t is not None else None),
-                    gives_up=[str(x).lower().strip() for x in g] if isinstance(g, list) else None)
+                    gives_up=[str(x).lower().strip().replace('_', ' ') for x in g] if isinstance(g, list) else None)
     except Exception:
         return dict(ok=False, charge=False, charger=None, target=None, gives_up=None)
 
@@ -141,13 +156,13 @@ def main():
                     if a.adapt == 'examples': ex, row['examples'] = AD.example_messages(retr, req, a.role, a.facts)
                     msgs = [{"role": "system", "content": SYSTEM + (AD.RULES if a.adapt == 'rules' else '')}] + ex + \
                            [{"role": "user", "content": c['facts'][a.facts] + f'\n\nDriver says: "{req}"'}]
-                    text, wall, r = ask(model, msgs, a.url, ctx); dec = parse(text); row.update(raw=text, first=dec, **speed(r))
+                    text, wall, r = ask(model, msgs, a.url, ctx); dec = parse(text, c['facts'][a.facts]); row.update(raw=text, first=dec, **speed(r))
                     if a.role == 'R2':
                         problems = check_on_device(c, dec); row['problems'] = problems
                         if problems:
                             msgs += [{"role": "assistant", "content": text},
                                      {"role": "user", "content": 'Your answer breaks these rules: ' + '; '.join(problems) + '. Decide again. Answer with JSON only.'}]
-                            text2, wall2, r = ask(model, msgs, a.url, ctx); dec = parse(text2); wall += wall2; row['raw_retry'] = text2
+                            text2, wall2, r = ask(model, msgs, a.url, ctx); dec = parse(text2, c['facts'][a.facts]); wall += wall2; row['raw_retry'] = text2
                     row['decision'] = dec
                 row.update(wall_s=round(wall, 3), prompt_tokens=r.get('prompt_eval_count'), output_tokens=r.get('eval_count'), memory_gb=memory_gb(model, a.url))
                 f.write(json.dumps(row) + '\n'); f.flush()

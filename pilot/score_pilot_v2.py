@@ -3,6 +3,7 @@ import sys, os, json, re; sys.path.insert(0, os.path.join(os.path.dirname(os.pat
 import pandas as pd
 from referee import Referee
 import baselines as B, score as S
+import run_pilot_v2 as RP
 
 def hm(x):
     try: h, m = str(x).strip().split(':')[:2]; return int(h) * 60 + int(m[:2])
@@ -50,7 +51,10 @@ def grade_answer(r, c, drives, R):
             dec = dict(charge=False, charger=None, target=None, gives_up=None); extra = dict(read_all_ok=False)
         parsed = bool(f.get('ok'))
     else:
-        d = r['decision']; parsed = d['ok']
+        d = r['decision']
+        if r.get('raw') is not None:   # read the final answer again, so that a charger given by name is matched by name (see run_pilot_v2.charger_letter)
+            d = RP.parse(r.get('raw_retry') or r['raw'], c['facts'][r['facts']])
+        parsed = d['ok']
         dec = dict(charge=d['charge'], charger=inv.get(d['charger']) if d['charge'] else None, target=d['target'], gives_up=d['gives_up'])
         if d['charge'] and dec['charger'] is None: dec['charger'] = 'not in list'
     g = S.grade_v2(c, dec, R, drives)

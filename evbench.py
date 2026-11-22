@@ -186,8 +186,11 @@ FUN = dict(inputs=st_inputs, validation=st_validation, situations=st_situations,
 def planned_answers(cfg):
     n = len(json.load(open(ids_file(cfg)))); n_p = len(json.load(open(os.path.join(PILOT, 'pilot_v2_ids.json'))))
     profiles = cfg.get('edge_profiles') or [{}]; eo = cfg.get('edge_on', {})
-    main = n * len(cfg['wordings']) * len(cfg['roles'])
-    sweep = n_p * (len(profiles) - 1) * len(eo.get('wordings', cfg['wordings'])) * len(eo.get('roles', cfg['roles']))
+    ids = set(json.load(open(ids_file(cfg)))); pids = set(json.load(open(os.path.join(PILOT, 'pilot_v2_ids.json'))))
+    cases = [json.loads(l) for l in open(os.path.join(REF, 'cases_v2', 'test_cases.jsonl'), encoding='utf-8')]
+    has = lambda w, keep: sum(1 for c in cases if c['id'] in keep and c['requests'].get(w))   # only situations that have this wording
+    main = sum(has(w, ids) for w in cfg['wordings']) * len(cfg['roles'])
+    sweep = sum(has(w, pids) for w in eo.get('wordings', cfg['wordings'])) * (len(profiles) - 1) * len(eo.get('roles', cfg['roles']))
     ao = cfg.get('adapt_on', {})
     adapt = n * len([x for x in cfg.get('adaptations', []) if x != 'lora']) * len(ao.get('wordings', ['template'])) * len(ao.get('roles', cfg['roles']))
     return (main + sweep + adapt) * len(cfg['models'])
