@@ -1,0 +1,94 @@
+# Small-phone MEMORY test (does each model fit on a 2 / 3 / 4 GB Android phone?)
+# Runs an Android emulator on GitHub's servers. It measures MEMORY ONLY.
+# Speed numbers from an emulator are the server's speed, NOT a phone's: do not report them as phone speed.
+# Start it by hand: GitHub repo -> Actions -> "Small phone memory test" -> Run workflow.
+name: Small phone memory test
+
+on:
+  workflow_dispatch:
+
+env:
+  LLAMA_CPP_TAG: b13209        # pinned llama.cpp version (same engine family Ollama uses)
+
+jobs:
+  build:
+    name: Build llama-bench for Android (x86_64 emulator)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get llama.cpp
+        run: git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp
+      - name: Build with the Android NDK
+        run: |
+          cd llama.cpp
+          cmake -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-28 \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DLLAMA_OPENSSL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build build --target llama-bench -j4
+          file build/bin/llama-bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llama-bench-android-x86_64
+          path: llama.cpp/build/bin/llama-bench
+
+  memory:
+    name: ${{ matrix.model }} on ${{ matrix.ram }} MB phone
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ram: [2048, 3072, 4096]
+        model: ["0.5b", "1.5b", "3b"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: llama-bench-android-x86_64
+          path: bin
+      - name: Download the exact model file Ollama uses (qwen2.5:${{ matrix.model }})
+        run: python3 phone/ci/get_ollama_model.py "${{ matrix.model }}" model.gguf
+      - name: Enable KVM (needed for a fast emulator)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on the emulated phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30            # Android 11, same as the Galaxy A51
+          arch: x86_64
+          target: google_apis
+          ram-size: ${{ matrix.ram }}M
+          disk-size: 8G
+          cores: 4
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash phone/ci/run_on_emulator.sh "${{ matrix.model }}" "${{ matrix.ram }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.model }}-${{ matrix.ram }}
+          path: results/
+
+  summary:
+    name: Summary table
+    needs: memory
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+          merge-multiple: true
+      - run: python3 phone/ci/summarize.py results >> "$GITHUB_STEP_SUMMARY"
+      - run: python3 phone/ci/summarize.py results > results/SUMMARY.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: small-phone-memory-ALL
+          path: results/
